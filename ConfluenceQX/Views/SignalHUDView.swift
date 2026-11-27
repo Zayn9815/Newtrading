@@ -1,8 +1,9 @@
 import SwiftUI
 import QXSignalEngine
 
-/// 3-State Floating Liquid Glass HUD (top-docked below safe area):
-/// (1) Collapsed Pill (<= 48pt), (2) Compact Signal Strip (<= 108pt), (3) Tap -> SignalDetailSheet.
+/// Compact Top-Docked Dark Obsidian Signal Bar (sits ABOVE the resized Quotex WKWebView — 0% overlap):
+/// (1) Collapsed Strip (38pt), (2) Full Signal Strip (~88pt) with clear BUY ↑ / SELL ↓ direction,
+/// Trade Confirmation %, Expiry, Payout/EV, and exact Strategy/Concept readout; Tap -> SignalDetailSheet.
 public struct SignalHUDView: View {
     @Bindable var browserStore: QuotexBrowserStore
     let palette: QXPalette
@@ -13,6 +14,17 @@ public struct SignalHUDView: View {
     let onOpenDiagnostics: () -> Void
     let onHapticTick: (TimeInterval, Bool) -> Void
 
+    // Always-dark high-contrast terminal palette matching Quotex's dark chart UI
+    private let barBackground = Color(qxHex: 0x0F131B)
+    private let barElevated = Color(qxHex: 0x1A2130)
+    private let inkPrimary = Color(qxHex: 0xF8FAFC)
+    private let inkSecondary = Color(qxHex: 0x94A3B8)
+    private let inkMuted = Color(qxHex: 0x64748B)
+    private let buyGreen = Color(qxHex: 0x10B981)
+    private let sellRed = Color(qxHex: 0xEF4444)
+    private let goldAccent = Color(qxHex: 0xDEB853)
+    private let warnAmber = Color(qxHex: 0xF59E0B)
+
     public var body: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
             let evalTime = browserStore.aggregator.clockSync.peekEvalServerTime(at: MonotonicClock.nowNanoseconds())
@@ -20,15 +32,35 @@ public struct SignalHUDView: View {
             let countdownSec = secInMinute >= 0 ? (60 - secInMinute) % 60 : 0
             let phaseBanner = entryBannerState(secInMinute: secInMinute, countdown: countdownSec)
 
-            VStack(spacing: 6) {
+            VStack(spacing: 0) {
                 if isCollapsed {
-                    collapsedPill(phaseBanner: phaseBanner, countdown: countdownSec)
+                    collapsedStrip(phaseBanner: phaseBanner)
                 } else {
-                    compactSignalStrip(phaseBanner: phaseBanner)
+                    expandedSignalStrip(phaseBanner: phaseBanner)
                 }
 
-                // Inline alert strips (non-blocking, top-docked, well above 140pt bottom clearance)
-                alertBanners
+                // Compact 1-line inline warning ONLY for active late-spike abort or repeated WebContent crash
+                if let abortReason = browserStore.preOpenAbortReason {
+                    compactInlineNotice(
+                        icon: "exclamationmark.triangle.fill",
+                        text: "ABORT — Late Spike (\(abortReason))",
+                        color: sellRed,
+                        action: nil
+                    )
+                } else if browserStore.requiresManualReloadBanner {
+                    compactInlineNotice(
+                        icon: "arrow.clockwise.circle.fill",
+                        text: "WebView restarted — Tap to Reload Chart",
+                        color: warnAmber,
+                        action: { browserStore.reloadChart() }
+                    )
+                }
+            }
+            .background(barBackground)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(hudBottomAccentColor)
+                    .frame(height: 1)
             }
             .onChange(of: secInMinute) { _, _ in
                 let healthy = isFeedAndClockHealthy
@@ -37,9 +69,9 @@ public struct SignalHUDView: View {
         }
     }
 
-    // MARK: - State 1: Collapsed Pill (<= 48pt)
+    // MARK: - State 1: Collapsed Strip (38pt)
 
-    private func collapsedPill(phaseBanner: (text: String, color: Color), countdown: Int) -> some View {
+    private func collapsedStrip(phaseBanner: (text: String, color: Color)) -> some View {
         HStack(spacing: 8) {
             Button(action: onOpenPairSelector) {
                 HStack(spacing: 5) {
@@ -48,17 +80,22 @@ public struct SignalHUDView: View {
                         .frame(width: 7, height: 7)
                     Text(browserStore.activeSymbol.displayName)
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(palette.primaryInk)
+                        .foregroundStyle(inkPrimary)
                         .lineLimit(1)
                 }
             }
             .buttonStyle(.plain)
 
             if let trace = browserStore.currentDecisionTrace {
-                Text(trace.verdict.label)
-                    .font(.caption2.weight(.heavy))
-                    .foregroundStyle(palette.color(for: trace.verdict))
-                    .lineLimit(1)
+                Button(action: onOpenDetail) {
+                    HStack(spacing: 6) {
+                        actionPill(for: trace.verdict)
+                        Text(String(format: "%.0f%%", trace.calibratedPWin * 100.0))
+                            .font(.caption.weight(.bold).monospacedDigit())
+                            .foregroundStyle(inkPrimary)
+                    }
+                }
+                .buttonStyle(.plain)
             } else {
                 Text(phaseBanner.text)
                     .font(.caption2.weight(.semibold).monospacedDigit())
@@ -68,34 +105,40 @@ public struct SignalHUDView: View {
 
             Spacer(minLength: 4)
 
+            if hasDiagnosticAlert {
+                diagnosticChip
+            }
+
             Button(action: onGenerateSignal) {
                 if browserStore.isGeneratingSignal {
-                    ProgressView().scaleEffect(0.7)
+                    ProgressView().tint(goldAccent).scaleEffect(0.7)
                 } else {
                     Image(systemName: "bolt.fill")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(palette.goldAccent)
+                        .foregroundStyle(goldAccent)
+                        .frame(width: 24, height: 24)
+                        .background(goldAccent.opacity(0.14), in: Circle())
                 }
             }
             .buttonStyle(.plain)
 
             Button {
-                withAnimation(.easeInOut(duration: 0.18)) { isCollapsed = false }
+                withAnimation(.easeInOut(duration: 0.16)) { isCollapsed = false }
             } label: {
-                Image(systemName: "chevron.down.circle.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(palette.secondaryInk)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(inkSecondary)
+                    .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 12)
-        .frame(height: 44) // strictly <= 48pt
-        .qxLiquidGlass(cornerRadius: 22, accentBorder: hudAccentBorder)
+        .frame(height: 38)
     }
 
-    // MARK: - State 2: Compact Signal Strip (<= 108pt)
+    // MARK: - State 2: Compact Docked Signal Strip
 
-    private func compactSignalStrip(phaseBanner: (text: String, color: Color)) -> some View {
+    private func expandedSignalStrip(phaseBanner: (text: String, color: Color)) -> some View {
         let trace = browserStore.currentDecisionTrace
         let payout = browserStore.activePayoutResolution
         let expiryMismatch: Bool = {
@@ -103,198 +146,250 @@ public struct SignalHUDView: View {
             return qExp != t.recommendedExpirySeconds
         }()
 
-        return VStack(alignment: .leading, spacing: 6) {
-            // Row 1: Pair + Mode + Entry Phase Banner + Collapse/Scan
+        return VStack(alignment: .leading, spacing: 5) {
+            // Row 1: Pair + Mode + Honest Phase Pill + Subtle Diag Chip (if needed) + Scan + Collapse
             HStack(spacing: 6) {
                 Button(action: onOpenPairSelector) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Circle()
                             .fill(statusDotColor)
                             .frame(width: 7, height: 7)
                         Text(browserStore.activeSymbol.displayName)
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(palette.primaryInk)
+                            .foregroundStyle(inkPrimary)
                             .lineLimit(1)
                         Text(browserStore.activeSymbol.mode.rawValue)
                             .font(.system(size: 9, weight: .heavy))
-                            .foregroundStyle(browserStore.activeSymbol.isOTC ? palette.goldAccent : palette.callGreen)
+                            .foregroundStyle(browserStore.activeSymbol.isOTC ? goldAccent : buyGreen)
                             .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.white.opacity(0.08), in: Capsule())
+                            .padding(.vertical, 1.5)
+                            .background(barElevated, in: Capsule())
                     }
                 }
                 .buttonStyle(.plain)
 
                 Spacer(minLength: 4)
 
+                if hasDiagnosticAlert {
+                    diagnosticChip
+                }
+
                 Text(phaseBanner.text)
                     .font(.system(size: 10, weight: .bold).monospacedDigit())
                     .foregroundStyle(phaseBanner.color)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(phaseBanner.color.opacity(0.16), in: Capsule())
                     .lineLimit(1)
 
                 Button(action: onGenerateSignal) {
                     if browserStore.isGeneratingSignal {
-                        ProgressView().scaleEffect(0.65)
+                        ProgressView().tint(goldAccent).scaleEffect(0.65)
                             .frame(width: 24, height: 24)
                     } else {
                         Image(systemName: "bolt.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(palette.goldAccent)
+                            .font(.system(size: 20))
+                            .foregroundStyle(goldAccent)
                     }
                 }
                 .buttonStyle(.plain)
 
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { isCollapsed = true }
+                    withAnimation(.easeInOut(duration: 0.16)) { isCollapsed = true }
                 } label: {
-                    Image(systemName: "chevron.up.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(palette.secondaryInk)
+                    Image(systemName: "chevron.up")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(inkSecondary)
+                        .frame(width: 22, height: 22)
+                        .background(barElevated, in: Circle())
                 }
                 .buttonStyle(.plain)
             }
 
-            // Row 2: Verdict, Expiry (+ mismatch), Strength %, Payout/EV, Tap -> Detail Sheet
+            // Row 2: Unmistakable BUY ↑ / SELL ↓ Signal + Trade Confirmation % + Expiry + Payout/EV
             Button(action: onOpenDetail) {
                 HStack(spacing: 8) {
                     if let trace {
-                        Text(trace.verdict.label)
-                            .font(.caption.weight(.heavy))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(palette.color(for: trace.verdict), in: Capsule())
+                        actionPill(for: trace.verdict)
 
                         HStack(spacing: 3) {
-                            Text(QXFormatters.expiryLabel(trace.recommendedExpirySeconds))
-                                .font(.caption.weight(.bold).monospacedDigit())
-                                .foregroundStyle(palette.primaryInk)
-                            if expiryMismatch, let qExp = browserStore.quotexExpirySeconds {
-                                Text("QX:\(QXFormatters.expiryLabel(qExp))")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(palette.warnAmber)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 1)
-                                    .background(palette.warnAmber.opacity(0.20), in: Capsule())
-                            }
+                            Text("Conf")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(inkSecondary)
+                            Text(String(format: "%.0f%%", trace.calibratedPWin * 100.0))
+                                .font(.caption.weight(.heavy).monospacedDigit())
+                                .foregroundStyle(confirmationColor(for: trace))
                         }
 
-                        Text(String(format: "%.0f%%", trace.calibratedPWin * 100.0))
-                            .font(.caption.weight(.bold).monospacedDigit())
-                            .foregroundStyle(palette.primaryInk)
-
-                        Text(String(format: "%d%% · EV%+.2f", Int((trace.payoutRate * 100).rounded()), trace.expectedValue))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(trace.expectedValue >= 0.02 ? palette.callGreen : palette.secondaryInk)
-                            .lineLimit(1)
-                    } else {
-                        let warmupText = browserStore.activeSnapshot?.warmupTier.label ?? "Listening for Quotex stream…"
-                        Text(warmupText)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(palette.secondaryInk)
-                            .lineLimit(1)
-                        Spacer()
-                        Text("\(payout.percentInt)% \(payout.source.rawValue)")
-                            .font(.caption2.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(palette.primaryInk)
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-            .buttonStyle(.plain)
-
-            // Row 3: Summary (e.g. "4/6 Aligned") + max 2 context pills
-            HStack(spacing: 6) {
-                if let trace {
-                    Text("\(trace.alignedCount)/\(trace.applicableEnabledCount) Aligned")
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(palette.secondaryInk)
-
-                    ForEach(Array(trace.contextBadges.prefix(2)), id: \.self) { pill in
-                        Text(pill)
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(palette.primaryInk)
+                        Text(QXFormatters.expiryLabel(trace.recommendedExpirySeconds))
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(inkPrimary)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.white.opacity(0.10), in: Capsule())
+                            .background(barElevated, in: Capsule())
+
+                        if expiryMismatch, let qExp = browserStore.quotexExpirySeconds {
+                            Text("QX:\(QXFormatters.expiryLabel(qExp))")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(warnAmber)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(warnAmber.opacity(0.18), in: Capsule())
+                        }
+
+                        Spacer(minLength: 2)
+
+                        Text(String(format: "%d%% · EV%+.2f", Int((trace.payoutRate * 100).rounded()), trace.expectedValue))
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(trace.expectedValue >= 0.02 ? buyGreen : inkSecondary)
                             .lineLimit(1)
+                    } else {
+                        Text("NO SIGNAL")
+                            .font(.system(size: 10, weight: .heavy))
+                            .foregroundStyle(inkSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(barElevated, in: Capsule())
+
+                        let warmupText = browserStore.activeSnapshot?.warmupTier.label ?? "Connecting to live feed…"
+                        Text(warmupText)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(inkSecondary)
+                            .lineLimit(1)
+
+                        Spacer(minLength: 4)
+
+                        Text("\(payout.percentInt)% Payout")
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(inkPrimary)
                     }
-                } else {
-                    Text("Tap ⚡ to evaluate or wait for :00 bar lock")
-                        .font(.system(size: 10))
-                        .foregroundStyle(palette.tertiaryInk)
                 }
-                Spacer(minLength: 0)
             }
+            .buttonStyle(.plain)
+
+            // Row 3: Strategy / Concept Breakdown directly visible (no need to guess why a signal fired)
+            Button(action: onOpenDetail) {
+                HStack(spacing: 5) {
+                    if let trace {
+                        Text(strategySummaryLine(for: trace))
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(trace.verdict.direction != nil ? inkPrimary.opacity(0.92) : inkSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Spacer(minLength: 4)
+
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(inkMuted)
+                    } else {
+                        Text("Tap ⚡ to scan now or wait for :00 candle close")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(inkMuted)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(maxHeight: 106) // strictly <= 108pt
-        .qxLiquidGlass(cornerRadius: 16, accentBorder: hudAccentBorder)
+        .padding(.top, 6)
+        .padding(.bottom, 7)
     }
 
-    // MARK: - Split Alert Banners
+    // MARK: - Subviews & Formatters
 
-    @ViewBuilder
-    private var alertBanners: some View {
-        if let abortReason = browserStore.preOpenAbortReason {
-            bannerStrip(
-                icon: "exclamationmark.triangle.fill",
-                text: "ABORT — Late Spike Detected (\(abortReason))",
-                color: palette.putRed
-            )
-        } else if browserStore.requiresManualReloadBanner {
-            Button(action: { browserStore.reloadChart() }) {
-                bannerStrip(
-                    icon: "arrow.clockwise.circle.fill",
-                    text: "WebContent restarted repeatedly — Tap to Reload Chart",
-                    color: palette.putRed
-                )
+    private func actionPill(for verdict: SignalVerdict) -> some View {
+        let (title, bg): (String, Color) = {
+            switch verdict {
+            case .strong(.call): return ("BUY ↑", buyGreen)
+            case .strong(.put): return ("SELL ↓", sellRed)
+            case .weak(.call, _): return ("WEAK BUY ↑", warnAmber)
+            case .weak(.put, _): return ("WEAK SELL ↓", warnAmber)
+            case .noTrade: return ("NO TRADE", Color(qxHex: 0x334155))
             }
-            .buttonStyle(.plain)
-        } else if browserStore.schemaDriftDetected {
-            Button(action: onOpenDiagnostics) {
-                bannerStrip(
-                    icon: "waveform.badge.exclamationmark",
-                    text: "SCHEMA DRIFT DETECTED — Tap for Diagnostics",
-                    color: palette.putRed
-                )
+        }()
+
+        return Text(title)
+            .font(.caption.weight(.heavy))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .background(bg, in: Capsule())
+            .lineLimit(1)
+    }
+
+    private func strategySummaryLine(for trace: SignalDecisionTrace) -> String {
+        if let dir = trace.verdict.direction {
+            let alignedNames = trace.voterResults
+                .filter { $0.isAvailable && $0.vote == dir }
+                .map { shortConceptName($0.displayName) }
+            let countTag = "(\(trace.alignedCount)/\(trace.applicableEnabledCount))"
+            if !alignedNames.isEmpty {
+                return "Concept: \(alignedNames.prefix(3).joined(separator: " · ")) \(countTag)"
             }
-            .buttonStyle(.plain)
-        } else if browserStore.showLowerTimeframeBanner {
-            bannerStrip(
-                icon: "clock.badge.exclamationmark",
-                text: "Switch Quotex chart timeframe to 1m or lower for warmup",
-                color: palette.warnAmber
-            )
-        } else if browserStore.showZeroTrafficWarning {
-            Button(action: onOpenDiagnostics) {
-                bannerStrip(
-                    icon: "antenna.radiowaves.left.and.right.slash",
-                    text: "Zero WS Traffic (>10s) — Check feed or Reload",
-                    color: palette.warnAmber
-                )
-            }
-            .buttonStyle(.plain)
+            return "Aligned \(trace.alignedCount)/\(trace.applicableEnabledCount) strategies"
         }
+
+        if let firstVeto = trace.hardVetoes.first {
+            return "Blocked: \(firstVeto)"
+        }
+        if case .noTrade(let reasons) = trace.verdict, let first = reasons.first {
+            return "Wait: \(first)"
+        }
+        return "Aligned \(trace.alignedCount)/\(trace.applicableEnabledCount) — waiting for confluence"
     }
 
-    private func bannerStrip(icon: String, text: String, color: Color) -> some View {
-        HStack(spacing: 6) {
+    private func shortConceptName(_ fullName: String) -> String {
+        // Trim verbose parenthetical suffixes for compact 1-line display
+        if let parenIdx = fullName.firstIndex(of: "(") {
+            return fullName[..<parenIdx].trimmingCharacters(in: .whitespaces)
+        }
+        return fullName
+    }
+
+    private var hasDiagnosticAlert: Bool {
+        browserStore.schemaDriftDetected || browserStore.showLowerTimeframeBanner || browserStore.showZeroTrafficWarning
+    }
+
+    private var diagnosticChip: some View {
+        Button(action: onOpenDiagnostics) {
+            HStack(spacing: 3) {
+                Image(systemName: "waveform.path.ecg")
+                    .font(.system(size: 9, weight: .bold))
+                Text(browserStore.showLowerTimeframeBanner ? "Use 1m" : "Diag")
+                    .font(.system(size: 9, weight: .bold))
+            }
+            .foregroundStyle(warnAmber)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(warnAmber.opacity(0.16), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func compactInlineNotice(icon: String, text: String, color: Color, action: (() -> Void)?) -> some View {
+        let content = HStack(spacing: 5) {
             Image(systemName: icon)
-                .font(.caption2.weight(.bold))
+                .font(.system(size: 10, weight: .bold))
             Text(text)
-                .font(.caption2.weight(.semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .lineLimit(1)
             Spacer(minLength: 0)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(color.opacity(0.92), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(color.opacity(0.88))
+
+        return Group {
+            if let action {
+                Button(action: action) { content }.buttonStyle(.plain)
+            } else {
+                content
+            }
+        }
     }
 
     // MARK: - Alert State Helpers
@@ -303,47 +398,68 @@ public struct SignalHUDView: View {
         guard let snap = browserStore.activeSnapshot else { return false }
         if snap.clockSyncState != .locked { return false }
         if case .stale = snap.freshnessTier { return false }
-        return true // .fresh and .quietDelayed keep READY + haptics active
+        return true
     }
 
     private var statusDotColor: Color {
-        guard let snap = browserStore.activeSnapshot else { return palette.mutedSlate }
-        if snap.clockSyncState != .locked { return palette.putRed }
+        guard let snap = browserStore.activeSnapshot else { return inkMuted }
+        if snap.clockSyncState != .locked { return warnAmber }
         switch snap.freshnessTier {
-        case .fresh: return palette.callGreen
-        case .quietDelayed: return palette.warnAmber
-        case .stale: return palette.putRed
+        case .fresh: return buyGreen
+        case .quietDelayed: return warnAmber
+        case .stale: return sellRed
         }
     }
 
-    private var hudAccentBorder: Color? {
-        if browserStore.preOpenAbortReason != nil { return palette.putRed.opacity(0.85) }
-        guard let trace = browserStore.currentDecisionTrace else { return nil }
+    private var hudBottomAccentColor: Color {
+        if browserStore.preOpenAbortReason != nil { return sellRed.opacity(0.85) }
+        guard let trace = browserStore.currentDecisionTrace else { return Color.white.opacity(0.10) }
         switch trace.verdict {
-        case .strong(let dir): return palette.color(for: dir).opacity(0.75)
-        case .weak: return palette.warnAmber.opacity(0.65)
-        case .noTrade: return nil
+        case .strong(.call): return buyGreen.opacity(0.85)
+        case .strong(.put): return sellRed.opacity(0.85)
+        case .weak: return warnAmber.opacity(0.75)
+        case .noTrade: return Color.white.opacity(0.10)
+        }
+    }
+
+    private func confirmationColor(for trace: SignalDecisionTrace) -> Color {
+        switch trace.verdict {
+        case .strong(.call): return buyGreen
+        case .strong(.put): return sellRed
+        case .weak: return warnAmber
+        case .noTrade: return inkSecondary
         }
     }
 
     private func entryBannerState(secInMinute: Int, countdown: Int) -> (String, Color) {
-        if let snap = browserStore.activeSnapshot {
-            if snap.clockSyncState != .locked {
-                return ("CLOCK UNSYNCED", palette.putRed)
-            }
-            if case .stale = snap.freshnessTier {
-                return ("TRANSPORT STALE", palette.putRed)
-            }
+        guard let snap = browserStore.activeSnapshot else {
+            return ("WAITING FEED", inkSecondary)
         }
+        if snap.clockSyncState != .locked {
+            return ("SYNCING", warnAmber)
+        }
+        if case .stale = snap.freshnessTier {
+            return ("FEED STALE", sellRed)
+        }
+
+        // Only display ENTRY / PREPARE states when a real directional BUY/SELL signal exists!
+        guard let trace = browserStore.currentDecisionTrace,
+              let direction = trace.verdict.direction else {
+            if case .warmingUp = snap.warmupTier {
+                return ("WARMING UP", warnAmber)
+            }
+            return ("SCANNING", inkSecondary)
+        }
+
         if secInMinute < 0 {
-            return ("SYNCING", palette.mutedSlate)
+            return ("SYNCING", inkSecondary)
         }
         if secInMinute >= 45 && secInMinute <= 59 {
-            return (String(format: "READY (00:%02d)", countdown), palette.goldAccent)
+            return (String(format: "PREPARE 00:%02d", countdown), goldAccent)
         }
         if secInMinute >= 0 && secInMinute <= 5 {
-            return ("ENTRY ACTIVE", palette.callGreen)
+            return ("ENTER NOW", direction == .call ? buyGreen : sellRed)
         }
-        return ("LATE ENTRY · Preview", palette.mutedSlate)
+        return (String(format: "NEXT 00:%02d", countdown), inkSecondary)
     }
 }

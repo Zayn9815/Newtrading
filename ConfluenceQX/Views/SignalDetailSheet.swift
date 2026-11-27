@@ -51,7 +51,7 @@ public struct SignalDetailSheet: View {
                         .foregroundStyle(palette.secondaryInk)
                 }
                 Spacer()
-                Text(trace.verdict.label)
+                Text(verdictDisplayLabel(trace.verdict))
                     .font(.subheadline.weight(.heavy))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
@@ -253,9 +253,23 @@ public struct SignalDetailSheet: View {
             .background(color.opacity(0.16), in: Capsule())
     }
 
+    private func verdictDisplayLabel(_ verdict: SignalVerdict) -> String {
+        switch verdict {
+        case .strong(.call): return "STRONG BUY ↑"
+        case .strong(.put): return "STRONG SELL ↓"
+        case .weak(.call, _): return "WEAK BUY ↑"
+        case .weak(.put, _): return "WEAK SELL ↓"
+        case .noTrade: return "NO TRADE"
+        }
+    }
+
     private func voterLabel(_ v: VoterResult) -> String {
         if !v.isAvailable { return "N/A" }
-        return v.vote?.rawValue ?? "NEUTRAL"
+        switch v.vote {
+        case .call: return "BUY ↑"
+        case .put: return "SELL ↓"
+        case .none: return "NEUTRAL"
+        }
     }
 
     private func voterColor(_ v: VoterResult) -> Color {

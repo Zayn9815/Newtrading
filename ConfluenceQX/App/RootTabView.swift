@@ -42,19 +42,10 @@ public struct RootTabView: View {
     private var isTradeTab: Bool { selectedTab == .trade }
 
     public var body: some View {
-        ZStack(alignment: .bottom) {
-            // Layer 0: Persistent WKWebView outside TabView — NEVER recreated or reloaded on tab switch
-            QuotexWebViewRepresentable(browserStore: session.browserStore)
-                .opacity(isTradeTab ? 1.0 : 0.01)
-                .allowsHitTesting(isTradeTab)
-                .accessibilityHidden(!isTradeTab)
-                .padding(.bottom, 49) // Keep web content strictly above single 49pt bottom tab bar
-                .ignoresSafeArea(.keyboard, edges: isTradeTab ? [] : .all)
-
-            // Layer 1: Active Tab Content
-            Group {
-                switch selectedTab {
-                case .trade:
+        VStack(spacing: 0) {
+            ZStack {
+                // Layer 0: Persistent Trade Workspace (Docked Signal Bar ABOVE resized WKWebView — 0% overlap!)
+                VStack(spacing: 0) {
                     TradeTabView(
                         browserStore: session.browserStore,
                         palette: palette,
@@ -75,26 +66,35 @@ public struct RootTabView: View {
                             )
                         }
                     )
-                    .padding(.bottom, 49)
 
-                case .journal:
+                    // Resized persistent WKWebView strictly below Signal Bar and above 49pt bottom bar
+                    QuotexWebViewRepresentable(browserStore: session.browserStore)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .ignoresSafeArea(.keyboard, edges: isTradeTab ? [] : .all)
+                }
+                .opacity(isTradeTab ? 1.0 : 0.01)
+                .allowsHitTesting(isTradeTab)
+                .accessibilityHidden(!isTradeTab)
+
+                // Layer 1: Non-Trade Tabs rendered cleanly over hidden Trade workspace without recreating WKWebView
+                if selectedTab == .journal {
                     JournalTabView(
                         coordinator: session.journalCoordinator,
                         palette: palette
                     )
-
-                case .settings:
+                } else if selectedTab == .settings {
                     SettingsTabView(
                         settings: session.settingsStore,
                         palette: palette
                     )
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Layer 2: Single 49pt bottom bar (83pt incl. 34pt home indicator) — 3 tabs + compact Browser Menu button
+            // Single 49pt bottom bar — 3 tabs + compact Browser Menu button
             bottomChromeBar
         }
-        .background(palette.canvas.ignoresSafeArea())
+        .background((isTradeTab ? Color(qxHex: 0x0F131B) : palette.canvas).ignoresSafeArea())
         .onChange(of: selectedTab) { _, newTab in
             session.browserStore.isTradeTabVisible = (newTab == .trade)
         }
@@ -143,7 +143,11 @@ public struct RootTabView: View {
     // MARK: - Single 49pt Bottom Tab + Browser Menu Bar
 
     private var bottomChromeBar: some View {
-        HStack(spacing: 0) {
+        let barInk = isTradeTab ? Color(qxHex: 0xE2E8F0) : palette.primaryInk
+        let barMuted = isTradeTab ? Color(qxHex: 0x8A96AB) : palette.secondaryInk
+        let barGold = isTradeTab ? Color(qxHex: 0xDEB853) : palette.goldAccent
+
+        return HStack(spacing: 0) {
             ForEach(QXRootTab.allCases) { tab in
                 Button {
                     selectedTab = tab
@@ -154,7 +158,7 @@ public struct RootTabView: View {
                         Text(tab.rawValue)
                             .font(.system(size: 10, weight: selectedTab == tab ? .bold : .medium))
                     }
-                    .foregroundStyle(selectedTab == tab ? palette.goldAccent : palette.secondaryInk)
+                    .foregroundStyle(selectedTab == tab ? barGold : barMuted)
                     .frame(maxWidth: .infinity)
                     .frame(height: 49)
                 }
@@ -174,7 +178,7 @@ public struct RootTabView: View {
                     Text("Menu")
                         .font(.system(size: 10, weight: .medium))
                 }
-                .foregroundStyle(palette.primaryInk)
+                .foregroundStyle(barInk)
                 .frame(width: 58, height: 49)
             }
             .buttonStyle(.plain)
@@ -182,11 +186,11 @@ public struct RootTabView: View {
         .frame(height: 49)
         .background(
             Rectangle()
-                .fill(.ultraThinMaterial)
+                .fill(isTradeTab ? Color(qxHex: 0x0F131B) : palette.surface)
                 .ignoresSafeArea(edges: .bottom)
         )
         .overlay(alignment: .top) {
-            Divider().opacity(0.35)
+            Divider().background(Color.white.opacity(isTradeTab ? 0.12 : 0.08))
         }
     }
 

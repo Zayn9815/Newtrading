@@ -148,6 +148,21 @@ final class AggregatorAndParserTests: XCTestCase {
             XCTFail("Expected standalone 0x04 binary JSON tick")
         }
 
+        // 2b. 451- placeholder followed by 0x04-prefixed binary JSON attachment
+        let ph2 = BridgeFramePayload(socketId: 7, seq: 41, direction: .incoming, isBinary: false, text: #"451-["quotes/stream",{"_placeholder":true,"num":0}]"#, receivedAtMonotonicNs: 1_600_000_000)
+        XCTAssertTrue(parser.parse(ph2).isEmpty)
+        var rawAtt = Data([0x04])
+        rawAtt.append(Data(#"[["GBPNZD_otc", 1710000014.0, 1.89814, 0]]"#.utf8))
+        let binAtt2 = BridgeFramePayload(socketId: 7, seq: 42, direction: .incoming, isBinary: true, base64Payload: rawAtt.base64EncodedString(), receivedAtMonotonicNs: 1_700_000_000)
+        let reassembled2 = parser.parse(binAtt2)
+        XCTAssertEqual(reassembled2.count, 1)
+        if case .tick(let sym, let dec, _, _, _) = reassembled2[0] {
+            XCTAssertEqual(sym.id, "GBPNZD_OTC")
+            XCTAssertEqual(PipMath.toIntegerPips(dec, decimals: 5), 189814)
+        } else {
+            XCTFail("Expected tick from 451- + 0x04 binary attachment")
+        }
+
         // 3. Outgoing single-pair switch vs ignored batch probe
         let outSwitch = BridgeFramePayload(socketId: 7, seq: 5, direction: .outgoing, text: #"42["instruments/update",{"asset":"USDJPY_otc"}]"#, receivedAtMonotonicNs: 2_000_000_000)
         let switchEvts = parser.parse(outSwitch)

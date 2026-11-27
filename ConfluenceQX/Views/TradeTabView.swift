@@ -70,7 +70,7 @@ public struct QuotexWebViewRepresentable: UIViewControllerRepresentable {
     }
 }
 
-// MARK: - Trade Tab Overlay (Top-Docked HUD + Strict >= 140pt Bottom Clearance Zone)
+// MARK: - Trade Tab Top-Docked Signal Bar (Zero Overlap with Resized WKWebView Below)
 
 public struct TradeTabView: View {
     @Bindable var browserStore: QuotexBrowserStore
@@ -84,30 +84,22 @@ public struct TradeTabView: View {
     let onHapticTick: (TimeInterval, Bool) -> Void
 
     public var body: some View {
-        VStack(spacing: 0) {
-            SignalHUDView(
-                browserStore: browserStore,
-                palette: palette,
-                isCollapsed: $isHUDCollapsed,
-                onGenerateSignal: onGenerateSignal,
-                onOpenDetail: {
-                    if browserStore.currentDecisionTrace != nil {
-                        isDetailSheetPresented = true
-                    } else {
-                        onGenerateSignal()
-                    }
-                },
-                onOpenPairSelector: { isPairSelectorPresented = true },
-                onOpenDiagnostics: { isDiagnosticsPresented = true },
-                onHapticTick: onHapticTick
-            )
-            .padding(.horizontal, 10)
-            .padding(.top, 6)
-
-            // Strict >= 140pt no-overlay clearance zone so Quotex UP/DOWN buttons are NEVER obscured
-            Spacer(minLength: 140)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        SignalHUDView(
+            browserStore: browserStore,
+            palette: palette,
+            isCollapsed: $isHUDCollapsed,
+            onGenerateSignal: onGenerateSignal,
+            onOpenDetail: {
+                if browserStore.currentDecisionTrace != nil {
+                    isDetailSheetPresented = true
+                } else {
+                    onGenerateSignal()
+                }
+            },
+            onOpenPairSelector: { isPairSelectorPresented = true },
+            onOpenDiagnostics: { isDiagnosticsPresented = true },
+            onHapticTick: onHapticTick
+        )
         .sheet(isPresented: $isDetailSheetPresented) {
             if let trace = browserStore.currentDecisionTrace {
                 SignalDetailSheet(trace: trace, palette: palette)

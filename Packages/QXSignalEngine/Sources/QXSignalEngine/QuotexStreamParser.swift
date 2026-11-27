@@ -186,6 +186,7 @@ public struct QuotexStreamParser: Sendable {
         }
 
         var events: [ParsedQuotexEvent] = []
+        var isPendingHeaderOnly = false
 
         if frame.isBinary {
             guard let rawData = extractBinaryData(from: frame) else {
@@ -193,32 +194,27 @@ public struct QuotexStreamParser: Sendable {
                 return []
             }
 
-            // If this socket has a pending 45<N>- / 46<N>- binary event, attach raw bytes directly (do NOT strip 0x04!)
+            // If this socket has a pending 45<N>- / 46<N>- binary event, attach raw bytes
             if var pending = pendingBySocket[frame.socketId] {
                 pending.receivedAttachments.append(rawData)
                 if pending.receivedAttachments.count >= pending.expectedAttachments {
                     pendingBySocket.removeValue(forKey: frame.socketId)
-                    events = decodeReassembledBinaryEvent(pending)
+                    events = decodeReassembledBinaryEvent(pending, socketId: frame.socketId, nowNs: frame.receivedAtMonotonicNs, wall: frame.receivedAtWall)
                 } else {
                     pendingBySocket[frame.socketId] = pending
                     return []
                 }
             } else {
-                // Standalone binary-JSON frame: strip leading 0x04 ONLY when next byte is '[' (0x5B) or '{' (0x7B)
-                let cleanedData: Data
-                if rawData.count >= 2 && rawData[rawData.startIndex] == 0x04 {
-                    let second = rawData[rawData.index(after: rawData.startIndex)]
-                    if second == 0x5B || second == 0x7B {
-                        cleanedData = rawData.dropFirst()
-                    } else {
-                        cleanedData = rawData
-                    }
-                } else {
-                    cleanedData = rawData
-                }
+                // Standalone binary-JSON / Engine.IO frame: strip leading 0x04 when followed by '[', '{', or '4'
+                let cleanedData = stripLeadingEngineIOBinaryPrefix(rawData)
 
                 if let utf8 = String(data: cleanedData, encoding: .utf8) {
-                    events = decodePayloadText(utf8, eventHint: nil, defaultWall: frame.receivedAtWall)
+                    let trimmed = utf8.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.hasPrefix("42") || trimmed.hasPrefix("45") || trimmed.hasPrefix("46") {
+                        events = parseIncomingTextPacket(trimmed, socketId: frame.socketId, nowNs: frame.receivedAtMonotonicNs, wall: frame.receivedAtWall)
+                    } else {
+                        events = decodePayloadText(trimmed, eventHint: nil, defaultWall: frame.receivedAtWall)
+                    }
                 } else {
                     let skeleton = "binary(\(rawData.count)B)"
                     appendUnknownSkeleton(skeleton)
@@ -226,7 +222,16 @@ public struct QuotexStreamParser: Sendable {
                 }
             }
         } else if let text = frame.text {
-            events = parseIncomingTextPacket(text, socketId: frame.socketId, nowNs: frame.receivedAtMonotonicNs, wall: frame.receivedAtWall)
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hadPendingBefore = pendingBySocket[frame.socketId] != nil
+            events = parseIncomingTextPacket(trimmed, socketId: frame.socketId, nowNs: frame.receivedAtMonotonicNs, wall: frame.receivedAtWall)
+            if events.isEmpty && !hadPendingBefore && pendingBySocket[frame.socketId] != nil {
+                isPendingHeaderOnly = true
+            }
+        }
+
+        if isPendingHeaderOnly {
+            return []
         }
 
         let hasQuote = events.contains { evt in
@@ -331,12 +336,36 @@ public struct QuotexStreamParser: Sendable {
         return [.unknownFrame(redactedSkeleton: skeleton)]
     }
 
-    private mutating func decodeReassembledBinaryEvent(_ pending: PendingBinaryPacket) -> [ParsedQuotexEvent] {
+    private func stripLeadingEngineIOBinaryPrefix(_ rawData: Data) -> Data {
+        guard rawData.count >= 2, rawData[rawData.startIndex] == 0x04 else {
+            return rawData
+        }
+        let second = rawData[rawData.index(after: rawData.startIndex)]
+        // Strip Engine.IO binary message prefix (0x04) when followed by '[', '{', or '4'
+        if second == 0x5B || second == 0x7B || second == 0x34 {
+            return rawData.dropFirst()
+        }
+        return rawData
+    }
+
+    private mutating func decodeReassembledBinaryEvent(
+        _ pending: PendingBinaryPacket,
+        socketId: Int,
+        nowNs: UInt64,
+        wall: Date
+    ) -> [ParsedQuotexEvent] {
         var events: [ParsedQuotexEvent] = []
         for attachment in pending.receivedAttachments {
-            if let utf8 = String(data: attachment, encoding: .utf8) {
-                let parsed = decodePayloadText(utf8, eventHint: pending.eventName, defaultWall: Date())
-                events.append(contentsOf: parsed)
+            let cleaned = stripLeadingEngineIOBinaryPrefix(attachment)
+            if let utf8 = String(data: cleaned, encoding: .utf8) {
+                let trimmed = utf8.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.hasPrefix("42") {
+                    let parsed = parseIncomingTextPacket(trimmed, socketId: socketId, nowNs: nowNs, wall: wall)
+                    events.append(contentsOf: parsed)
+                } else {
+                    let parsed = decodePayloadText(trimmed, eventHint: pending.eventName, defaultWall: wall)
+                    events.append(contentsOf: parsed)
+                }
             }
         }
         if events.isEmpty {

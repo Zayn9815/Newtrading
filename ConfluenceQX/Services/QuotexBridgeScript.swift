@@ -322,8 +322,8 @@ public enum QuotexBridgeScript {
           var pairEl = document.querySelector(
             '[class*="asset-select__label"], [class*="tab__label"], [class*="current-symbol"], [data-test="asset-name"]'
           );
-          var payoutEl = document.querySelector(
-            '[class*="profit-percent"], [class*="payout"], [class*="percent"], [data-test="payout"]'
+          var payoutCandidates = document.querySelectorAll(
+            '[class*="profit-percent"], [class*="payout"], [class*="percent"], [data-test="payout"], [class*="asset-select"] span'
           );
           var expiryEl = document.querySelector(
             '[class*="input-control--time"] input, [class*="expiration"] [class*="value"], [data-test="expiration-time"]'
@@ -331,9 +331,14 @@ public enum QuotexBridgeScript {
 
           var pairText = pairEl ? (pairEl.textContent || '').trim() : null;
           var payoutNum = null;
-          if (payoutEl) {
-            var pm = (payoutEl.textContent || '').match(/(\d{1,3})\s*%/);
-            if (pm) payoutNum = parseInt(pm[1], 10);
+          for (var i = 0; i < payoutCandidates.length; i++) {
+            var txt = (payoutCandidates[i].textContent || '').trim();
+            if (!txt || txt.length > 16) continue;
+            var pm = txt.match(/\b([5-9]\d|100)\s*%/);
+            if (pm) {
+              payoutNum = parseInt(pm[1], 10);
+              break;
+            }
           }
           var expiryText = expiryEl ? ((expiryEl.value || expiryEl.textContent) || '').trim() : null;
           var expirySec = parseExpirySeconds(expiryText);
