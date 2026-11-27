@@ -18,17 +18,17 @@ public enum LogRedactor: Sendable {
 
     // Matches JSON / escaped JSON key-value pairs with string values
     private nonisolated(unsafe) static let jsonStringSecretRegex: Regex<Substring> = {
-        try! Regex(#"(?i)(\\?"(?:ssid|session(?:_?id)?|sid|cf_clearance|bearer|csrf(?:_?token)?|cookie|token|authorization|password|passwd|email|liveBalance|demoBalance|uid|accountId|account_id)\\?"\s*:\s*\\?")([^"\\]{1,512})(\\?")"#)
+        try! Regex(#"(?i)\\?"(?:ssid|session(?:_?id)?|sid|cf_clearance|bearer|csrf(?:_?token)?|cookie|token|authorization|password|passwd|email|liveBalance|demoBalance|uid|accountId|account_id)\\?"\s*:\s*\\?"[^"\\]{1,512}\\?""#)
     }()
 
     // Matches JSON / escaped JSON key-value pairs with numeric values (e.g. liveBalance, demoBalance, uid, accountId)
     private nonisolated(unsafe) static let jsonNumberSecretRegex: Regex<Substring> = {
-        try! Regex(#"(?i)(\\?"(?:liveBalance|demoBalance|uid|accountId|account_id|sid|session(?:_?id)?)\\?"\s*:\s*)(-?[0-9]+(?:\.[0-9]+)?)"#)
+        try! Regex(#"(?i)\\?"(?:liveBalance|demoBalance|uid|accountId|account_id|sid|session(?:_?id)?)\\?"\s*:\s*-?[0-9]+(?:\.[0-9]+)?"#)
     }()
 
     // Matches URL query params or key=value pairs (e.g. ?ssid=abc&token=xyz or Cookie: cf_clearance=abc)
     private nonisolated(unsafe) static let querySecretRegex: Regex<Substring> = {
-        try! Regex(#"(?i)\b(ssid|session(?:_?id)?|sid|cf_clearance|csrf(?:_?token)?|cookie|token|authorization|password|passwd|email|liveBalance|demoBalance|uid|accountId|account_id)(\s*[:=]\s*)([^\s&;,\"'\}]+)"#)
+        try! Regex(#"(?i)\b(?:ssid|session(?:_?id)?|sid|cf_clearance|csrf(?:_?token)?|cookie|token|authorization|password|passwd|email|liveBalance|demoBalance|uid|accountId|account_id)\s*[:=]\s*[^\s&;,\"'\}]+"#)
     }()
 
     // Matches email addresses anywhere in free text

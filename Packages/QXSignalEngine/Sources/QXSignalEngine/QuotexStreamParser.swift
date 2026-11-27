@@ -822,7 +822,7 @@ enum DecimalTokenExtractor {
 
     static func extractNumber(forKey key: String, in json: String) -> String? {
         let escapedKey = NSRegularExpression.escapedPattern(for: key)
-        guard let regex = try? Regex("\"\(escapedKey)\"\\s*:\\s*\"?(-?[0-9]+(?:\\.[0-9]+)?)\"?") else {
+        guard let regex = try? Regex<Substring>("\"\(escapedKey)\"\\s*:\\s*\"?(?:-?[0-9]+(?:\\.[0-9]+)?)\"?") else {
             return nil
         }
         guard let match = json.firstMatch(of: regex) else { return nil }
