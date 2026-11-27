@@ -437,8 +437,9 @@ public final class ForensicLogger: ForensicLogSink, @unchecked Sendable {
             }
         }
 
+        let sortedNotices = notices.sorted { $0.detectedAt > $1.detectedAt }
         stateLock.withLock { state in
-            state.previousCrashNotices = notices.sorted { $0.detectedAt > $1.detectedAt }
+            state.previousCrashNotices = sortedNotices
         }
     }
 
@@ -505,7 +506,7 @@ public final class ForensicLogger: ForensicLogSink, @unchecked Sendable {
         function: String = #function,
         line: Int = #line
     ) {
-        logAuto(level: level, subsystem: subsystem, message(), metadata: metadata, fileID: fileID, function: function, line: line)
+        logAuto(level: level, subsystem: subsystem, message, metadata: metadata, fileID: fileID, function: function, line: line)
     }
 
     public func logAuto(
@@ -544,10 +545,7 @@ public final class ForensicLogger: ForensicLogSink, @unchecked Sendable {
             errorCode: errorCode
         )
 
-        var shouldImmediateFlush = false
-        var shouldScheduleTimer = false
-
-        stateLock.withLock { state in
+        let (shouldImmediateFlush, shouldScheduleTimer): (Bool, Bool) = stateLock.withLock { state in
             state.breadcrumbs.append(record)
             if state.breadcrumbs.count > 200 {
                 state.breadcrumbs.removeFirst(state.breadcrumbs.count - 200)
@@ -573,11 +571,12 @@ public final class ForensicLogger: ForensicLogSink, @unchecked Sendable {
                 }
             }
             if level >= .error {
-                shouldImmediateFlush = true
+                return (true, false)
             } else if !state.flushTimerScheduled {
                 state.flushTimerScheduled = true
-                shouldScheduleTimer = true
+                return (false, true)
             }
+            return (false, false)
         }
 
         // Mirror to os.Logger with privacy: .public strictly AFTER redaction
@@ -620,20 +619,31 @@ public final class ForensicLogger: ForensicLogSink, @unchecked Sendable {
     @MainActor
     public func flushForBackgroundEntry() {
         updateFOOMSentinel(lifecycleState: "background")
-        let app = UIApplication.shared
-        var bgTask: UIBackgroundTaskIdentifier = .invalid
-        bgTask = app.beginBackgroundTask(withName: "ConfluenceQX.ForensicFlush") {
-            if bgTask != .invalid {
-                app.endBackgroundTask(bgTask)
-                bgTask = .invalid
+        let invalidRaw = UIBackgroundTaskIdentifier.invalid.rawValue
+        let taskIdLock = OSAllocatedUnfairLock<Int>(initialState: invalidRaw)
+
+        let finishTask: @MainActor @Sendable () -> Void = {
+            let currentRaw = taskIdLock.withLock { id -> Int in
+                let prev = id
+                id = invalidRaw
+                return prev
+            }
+            if currentRaw != invalidRaw {
+                UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: currentRaw))
             }
         }
+
+        let startedId = UIApplication.shared.beginBackgroundTask(withName: "ConfluenceQX.ForensicFlush") {
+            Task { @MainActor in
+                finishTask()
+            }
+        }
+        let startedRaw = startedId.rawValue
+        taskIdLock.withLock { $0 = startedRaw }
+
         flushAsync {
             Task { @MainActor in
-                if bgTask != .invalid {
-                    app.endBackgroundTask(bgTask)
-                    bgTask = .invalid
-                }
+                finishTask()
             }
         }
     }

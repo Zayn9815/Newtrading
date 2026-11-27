@@ -26,9 +26,9 @@ public enum LogRedactor: Sendable {
         try! Regex(#"(?i)\\?"(?:liveBalance|demoBalance|uid|accountId|account_id|sid|session(?:_?id)?)\\?"\s*:\s*-?[0-9]+(?:\.[0-9]+)?"#)
     }()
 
-    // Matches URL query params or key=value pairs (e.g. ?ssid=abc&token=xyz or Cookie: cf_clearance=abc)
+    // Matches URL query params or key=value pairs (e.g. ?ssid=abc&token=xyz, ssid="abc", or Cookie: cf_clearance=abc)
     private nonisolated(unsafe) static let querySecretRegex: Regex<Substring> = {
-        try! Regex(#"(?i)\b(?:ssid|session(?:_?id)?|sid|cf_clearance|csrf(?:_?token)?|cookie|token|authorization|password|passwd|email|liveBalance|demoBalance|uid|accountId|account_id)\s*[:=]\s*[^\s&;,\"'\}]+"#)
+        try! Regex(#"(?i)\b(?:ssid|session(?:_?id)?|sid|cf_clearance|csrf(?:_?token)?|cookie|token|authorization|password|passwd|email|liveBalance|demoBalance|uid|accountId|account_id)\s*[:=]\s*(?:"[^"]{1,512}"|'[^']{1,512}'|[^\s&;,\"'\}]+)"#)
     }()
 
     // Matches email addresses anywhere in free text
