@@ -812,7 +812,7 @@ public struct QuotexStreamParser: Sendable {
 
 /// Extracts exact JSON decimal number tokens directly from UTF-8 text without Double intermediate rounding.
 enum DecimalTokenExtractor {
-    private static let numberRegex: Regex<Substring> = {
+    private nonisolated(unsafe) static let numberRegex: Regex<Substring> = {
         try! Regex(#"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"#)
     }()
 

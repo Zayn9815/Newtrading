@@ -7,33 +7,32 @@ public enum LogRedactor: Sendable {
         #"(?i)(ssid|session(?:_?id)?|sid|cf_clearance|bearer|csrf(?:_?token)?|cookie|token|authorization|password|passwd|email|liveBalance|demoBalance|uid|accountId|account_id)"#
 
     // Matches JWTs: eyJ<header>.<payload>.<sig>
-    private static let jwtRegex: Regex<Substring> = {
-        // swiftlint:disable:next force_try
+    private nonisolated(unsafe) static let jwtRegex: Regex<Substring> = {
         try! Regex(#"eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]*"#)
     }()
 
     // Matches Bearer tokens in headers or strings
-    private static let bearerRegex: Regex<Substring> = {
+    private nonisolated(unsafe) static let bearerRegex: Regex<Substring> = {
         try! Regex(#"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{6,}"#)
     }()
 
     // Matches JSON / escaped JSON key-value pairs with string values
-    private static let jsonStringSecretRegex: Regex<Substring> = {
+    private nonisolated(unsafe) static let jsonStringSecretRegex: Regex<Substring> = {
         try! Regex(#"(?i)(\\?"(?:ssid|session(?:_?id)?|sid|cf_clearance|bearer|csrf(?:_?token)?|cookie|token|authorization|password|passwd|email|liveBalance|demoBalance|uid|accountId|account_id)\\?"\s*:\s*\\?")([^"\\]{1,512})(\\?")"#)
     }()
 
     // Matches JSON / escaped JSON key-value pairs with numeric values (e.g. liveBalance, demoBalance, uid, accountId)
-    private static let jsonNumberSecretRegex: Regex<Substring> = {
+    private nonisolated(unsafe) static let jsonNumberSecretRegex: Regex<Substring> = {
         try! Regex(#"(?i)(\\?"(?:liveBalance|demoBalance|uid|accountId|account_id|sid|session(?:_?id)?)\\?"\s*:\s*)(-?[0-9]+(?:\.[0-9]+)?)"#)
     }()
 
     // Matches URL query params or key=value pairs (e.g. ?ssid=abc&token=xyz or Cookie: cf_clearance=abc)
-    private static let querySecretRegex: Regex<Substring> = {
+    private nonisolated(unsafe) static let querySecretRegex: Regex<Substring> = {
         try! Regex(#"(?i)\b(ssid|session(?:_?id)?|sid|cf_clearance|csrf(?:_?token)?|cookie|token|authorization|password|passwd|email|liveBalance|demoBalance|uid|accountId|account_id)(\s*[:=]\s*)([^\s&;,\"'\}]+)"#)
     }()
 
     // Matches email addresses anywhere in free text
-    private static let emailRegex: Regex<Substring> = {
+    private nonisolated(unsafe) static let emailRegex: Regex<Substring> = {
         try! Regex(#"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"#)
     }()
 
@@ -114,13 +113,13 @@ public enum LogRedactor: Sendable {
         var result = ""
         var lastIndex = text.startIndex
         for match in text.matches(of: regex) {
-            result += text[lastIndex..<match.range.lowerBound]
+            result += String(text[lastIndex..<match.range.lowerBound])
             let matched = String(text[match.range])
             if let colonIdx = matched.firstIndex(of: ":") {
                 let afterColon = matched[matched.index(after: colonIdx)...]
                 if let firstQuote = afterColon.firstIndex(of: "\"") {
                     let prefixEnd = matched.index(after: firstQuote)
-                    let prefix = matched[..<prefixEnd]
+                    let prefix = String(matched[..<prefixEnd])
                     let isEscaped = matched.hasSuffix("\\\"")
                     let suffix = isEscaped ? "\\\"" : "\""
                     result += prefix + replacementValue + suffix
@@ -132,7 +131,7 @@ public enum LogRedactor: Sendable {
             }
             lastIndex = match.range.upperBound
         }
-        result += text[lastIndex...]
+        result += String(text[lastIndex...])
         return result
     }
 
@@ -144,17 +143,17 @@ public enum LogRedactor: Sendable {
         var result = ""
         var lastIndex = text.startIndex
         for match in text.matches(of: regex) {
-            result += text[lastIndex..<match.range.lowerBound]
+            result += String(text[lastIndex..<match.range.lowerBound])
             let matched = String(text[match.range])
             if let colonIdx = matched.firstIndex(of: ":") {
-                let prefix = matched[...colonIdx]
+                let prefix = String(matched[...colonIdx])
                 result += prefix + " " + replacementValue
             } else {
                 result += replacementValue
             }
             lastIndex = match.range.upperBound
         }
-        result += text[lastIndex...]
+        result += String(text[lastIndex...])
         return result
     }
 
@@ -166,17 +165,17 @@ public enum LogRedactor: Sendable {
         var result = ""
         var lastIndex = text.startIndex
         for match in text.matches(of: regex) {
-            result += text[lastIndex..<match.range.lowerBound]
+            result += String(text[lastIndex..<match.range.lowerBound])
             let matched = String(text[match.range])
             if let sepIdx = matched.firstIndex(where: { $0 == "=" || $0 == ":" }) {
-                let prefix = matched[...sepIdx]
+                let prefix = String(matched[...sepIdx])
                 result += prefix + replacementValue
             } else {
                 result += replacementValue
             }
             lastIndex = match.range.upperBound
         }
-        result += text[lastIndex...]
+        result += String(text[lastIndex...])
         return result
     }
 }
