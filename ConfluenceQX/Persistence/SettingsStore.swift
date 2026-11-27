@@ -128,6 +128,10 @@ public final class SettingsStore {
         ForensicLogger.shared.verboseTraceEnabled = self.verboseForensicTrace
 
         self.isBootstrapping = false
+        let initialHash = snapshot.configSnapshotHash
+        ForensicLogger.shared.updateTelemetryContext { ctx in
+            ctx.configSnapshotHash = initialHash
+        }
     }
 
     public var snapshot: EngineConfigSnapshot {

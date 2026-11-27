@@ -44,7 +44,7 @@ public struct RootTabView: View {
     public var body: some View {
         ZStack(alignment: .bottom) {
             // Layer 0: Persistent WKWebView outside TabView — NEVER recreated or reloaded on tab switch
-            QuotexWebViewRepresentable(webView: session.browserStore.webView)
+            QuotexWebViewRepresentable(browserStore: session.browserStore)
                 .opacity(isTradeTab ? 1.0 : 0.01)
                 .allowsHitTesting(isTradeTab)
                 .accessibilityHidden(!isTradeTab)

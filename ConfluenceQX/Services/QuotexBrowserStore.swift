@@ -68,7 +68,7 @@ public final class QuotexBrowserStore: NSObject {
     ]
 
     // MARK: - Browser & WebView State
-    public let webView: QXPersistentWebView
+    public private(set) var webView: QXPersistentWebView?
     public var oauthPopupWebView: WKWebView?
     public var isPresentingOAuthPopup: Bool = false
     public var activeJSAlert: JSAlertPromptState?
@@ -79,11 +79,11 @@ public final class QuotexBrowserStore: NSObject {
     public var isLoadingPage: Bool = false
     public var isTradeTabVisible: Bool = true {
         didSet {
-            webView.allowFocusForTradeTab = isTradeTabVisible
-            webView.isUserInteractionEnabled = isTradeTabVisible
+            webView?.allowFocusForTradeTab = isTradeTabVisible
+            webView?.isUserInteractionEnabled = isTradeTabVisible
             if !isTradeTabVisible {
-                webView.endEditing(true)
-                webView.resignFirstResponder()
+                webView?.endEditing(true)
+                webView?.resignFirstResponder()
             }
         }
     }
@@ -135,10 +135,24 @@ public final class QuotexBrowserStore: NSObject {
     private var lastUIEmitMonotonicNs: UInt64 = 0
     private var webContentCrashTimestamps: [UInt64] = []
     private var didLoadInitialURL = false
+    private let deferNetworkLoad: Bool
     private let logger: ForensicLogger
 
     public init(logger: ForensicLogger = .shared, deferNetworkLoad: Bool = false) {
         self.logger = logger
+        self.deferNetworkLoad = deferNetworkLoad
+        super.init()
+        startInboundConsumer()
+        startCoalescedBoundaryTimer()
+    }
+
+    /// Lazily constructs the persistent `QXPersistentWebView` strictly AFTER `UIApplicationMain`
+    /// and `UIWindowScene` are initialized (called from `QXWebViewHostController.viewDidLoad()`),
+    /// preventing uninitialized UIKit `UIGestureEnvironment` nil-insertion crashes on first tap.
+    public func ensureWebView(initialFrame: CGRect) -> QXPersistentWebView {
+        if let existing = webView {
+            return existing
+        }
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
@@ -158,27 +172,30 @@ public final class QuotexBrowserStore: NSObject {
         )
         config.userContentController.addUserScript(userScript)
 
-        let wv = QXPersistentWebView(frame: .zero, configuration: config)
+        let safeFrame = (initialFrame.width > 0 && initialFrame.height > 0)
+            ? initialFrame
+            : CGRect(x: 0, y: 0, width: 390, height: 760)
+        let wv = QXPersistentWebView(frame: safeFrame, configuration: config)
         wv.customUserAgent = nil
         wv.scrollView.contentInsetAdjustmentBehavior = .never
-        wv.allowsBackForwardNavigationGestures = true
+        // Disable screen-edge swipe-back gesture (Back/Forward live in Browser Menu) to avoid
+        // chart pan interference and iOS 26/27 UIScreenEdgePanGestureRecognizer graph conflicts.
+        wv.allowsBackForwardNavigationGestures = false
         wv.isOpaque = true
         wv.backgroundColor = .black
-        self.webView = wv
-
-        super.init()
+        wv.allowFocusForTradeTab = isTradeTabVisible
+        wv.isUserInteractionEnabled = isTradeTabVisible
 
         let weakProxy = WeakScriptMessageHandler(delegate: self)
         wv.configuration.userContentController.add(weakProxy, contentWorld: .page, name: QuotexBridgeScript.handlerName)
         wv.navigationDelegate = self
         wv.uiDelegate = self
-
-        startInboundConsumer()
-        startCoalescedBoundaryTimer()
+        self.webView = wv
 
         if !deferNetworkLoad {
             loadInitialURLIfNeeded()
         }
+        return wv
     }
 
     public func teardown() {
@@ -189,19 +206,19 @@ public final class QuotexBrowserStore: NSObject {
         activeResearchTask?.cancel()
         inboundContinuation?.finish()
 
-        webView.configuration.userContentController.removeScriptMessageHandler(
+        webView?.configuration.userContentController.removeScriptMessageHandler(
             forName: QuotexBridgeScript.handlerName,
             contentWorld: .page
         )
-        webView.navigationDelegate = nil
-        webView.uiDelegate = nil
+        webView?.navigationDelegate = nil
+        webView?.uiDelegate = nil
         dismissOAuthPopup()
     }
 
     // MARK: - Navigation & Mirror Switching
 
     public func loadInitialURLIfNeeded() {
-        guard !didLoadInitialURL else { return }
+        guard !didLoadInitialURL, webView != nil else { return }
         didLoadInitialURL = true
         navigate(to: currentURLString)
     }
@@ -214,22 +231,22 @@ public final class QuotexBrowserStore: NSObject {
         guard let url = URL(string: normalized) else { return }
         currentURLString = normalized
         requiresManualReloadBanner = false
-        webView.load(URLRequest(url: url))
+        webView?.load(URLRequest(url: url))
     }
 
     public func reloadChart() {
         requiresManualReloadBanner = false
         parser.resetAll()
         aggregator.beginResyncOnWakeOrReconnect()
-        webView.reload()
+        webView?.reload()
     }
 
     public func goBack() {
-        if webView.canGoBack { webView.goBack() }
+        if webView?.canGoBack == true { webView?.goBack() }
     }
 
     public func goForward() {
-        if webView.canGoForward { webView.goForward() }
+        if webView?.canGoForward == true { webView?.goForward() }
     }
 
     public func setManualPairOverride(_ symbol: CanonicalSymbol?) {
@@ -263,7 +280,7 @@ public final class QuotexBrowserStore: NSObject {
     }
 
     public func nudgeCookiePersistence() {
-        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { _ in }
+        webView?.configuration.websiteDataStore.httpCookieStore.getAllCookies { _ in }
     }
 
     public var isOnConfirmedTradingRoute: Bool {
@@ -677,7 +694,13 @@ extension QuotexBrowserStore: WKNavigationDelegate, WKUIDelegate {
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         // Initialize modal child WKWebView with the EXACT configuration WebKit passes
-        let child = WKWebView(frame: .zero, configuration: configuration)
+        let initialFrame: CGRect
+        if let hostBounds = self.webView?.bounds, hostBounds.width > 0, hostBounds.height > 0 {
+            initialFrame = hostBounds
+        } else {
+            initialFrame = CGRect(x: 0, y: 0, width: 390, height: 760)
+        }
+        let child = WKWebView(frame: initialFrame, configuration: configuration)
         child.navigationDelegate = self
         child.uiDelegate = self
         child.customUserAgent = nil

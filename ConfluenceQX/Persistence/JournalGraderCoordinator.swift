@@ -71,7 +71,7 @@ public final class JournalGraderCoordinator {
     private var backfillGraceUntilMonotonicNs: UInt64 = 0
     private var lastHapticEntryEpoch: Int64 = 0
     private var lastPreparedHapticEpoch: Int64 = 0
-    private let feedbackGenerator = UINotificationFeedbackGenerator()
+    private var feedbackGenerator: UINotificationFeedbackGenerator?
     private let logger: ForensicLogger
 
     public init(
@@ -418,10 +418,14 @@ public final class JournalGraderCoordinator {
 
         if (sec == 53 || sec == 54) && lastPreparedHapticEpoch != upcomingEpoch {
             lastPreparedHapticEpoch = upcomingEpoch
-            feedbackGenerator.prepare()
+            let gen = feedbackGenerator ?? UINotificationFeedbackGenerator()
+            feedbackGenerator = gen
+            gen.prepare()
         } else if sec == 55 && lastHapticEntryEpoch != upcomingEpoch {
             lastHapticEntryEpoch = upcomingEpoch
-            feedbackGenerator.notificationOccurred(.success)
+            let gen = feedbackGenerator ?? UINotificationFeedbackGenerator()
+            feedbackGenerator = gen
+            gen.notificationOccurred(.success)
         }
     }
 

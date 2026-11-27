@@ -3,16 +3,69 @@ import UIKit
 import WebKit
 import QXSignalEngine
 
-// MARK: - Persistent WKWebView UIViewRepresentable (Zero Spurious Reloads in updateUIView)
+// MARK: - Dedicated UIViewController Host for WKWebView (SwiftUI + iOS 17-27 + LiveContainer Safe)
 
-public struct QuotexWebViewRepresentable: UIViewRepresentable {
-    let webView: WKWebView
+public final class QXWebViewHostController: UIViewController {
+    private let webViewProvider: @MainActor (CGRect) -> WKWebView
+    private var attachedWebView: WKWebView?
 
-    public func makeUIView(context: Context) -> WKWebView {
-        webView
+    public init(webViewProvider: @escaping @MainActor (CGRect) -> WKWebView) {
+        self.webViewProvider = webViewProvider
+        super.init(nibName: nil, bundle: nil)
     }
 
-    public func updateUIView(_ uiView: WKWebView, context: Context) {
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        attachWebViewIfNeeded()
+    }
+
+    public override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if let wv = attachedWebView, view.bounds.width > 0, view.bounds.height > 0, wv.frame != view.bounds {
+            wv.frame = view.bounds
+        }
+    }
+
+    private func attachWebViewIfNeeded() {
+        guard attachedWebView == nil else { return }
+        let wv = webViewProvider(view.bounds)
+        let targetFrame = (view.bounds.width > 0 && view.bounds.height > 0) ? view.bounds : wv.frame
+        if wv.superview !== view {
+            wv.removeFromSuperview()
+            wv.translatesAutoresizingMaskIntoConstraints = true
+            wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            wv.frame = targetFrame
+            view.addSubview(wv)
+        }
+        attachedWebView = wv
+    }
+}
+
+@MainActor
+public struct QuotexWebViewRepresentable: UIViewControllerRepresentable {
+    private let webViewProvider: @MainActor (CGRect) -> WKWebView
+
+    public init(browserStore: QuotexBrowserStore) {
+        self.webViewProvider = { frame in
+            browserStore.ensureWebView(initialFrame: frame)
+        }
+    }
+
+    public init(webView: WKWebView) {
+        self.webViewProvider = { _ in webView }
+    }
+
+    public func makeUIViewController(context: Context) -> QXWebViewHostController {
+        QXWebViewHostController(webViewProvider: webViewProvider)
+    }
+
+    public func updateUIViewController(_ uiViewController: QXWebViewHostController, context: Context) {
         // Deliberately empty: never trigger spurious load(_:) on SwiftUI re-renders
     }
 }

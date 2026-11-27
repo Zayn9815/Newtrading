@@ -252,14 +252,14 @@ public final class SignalSessionCoordinator {
     }
 }
 
-// MARK: - App Entry Point (Strict Test-Host Guard)
+// MARK: - App Entry Point (Strict Test-Host Guard + Post-UIApplicationMain Scene Bootstrap)
 
 @main
 public struct ConfluenceQXApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     private let isRunningTests: Bool
-    private let session: SignalSessionCoordinator?
+    @State private var session: SignalSessionCoordinator?
 
     public init() {
         let testHost = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -267,33 +267,20 @@ public struct ConfluenceQXApp: App {
 
         if testHost {
             // Skip WKWebView, network prefetch, MetricKit, and POSIX crash handlers during XCTest
-            self.session = nil
             return
         }
 
         // Synchronously prepare Application Support/ForensicLogs & MetricKit + install crash handlers
+        // (zero UIView/WKWebView/UIKit gesture allocations before UIApplicationMain!)
         let logger = ForensicLogger.shared
         logger.installNativeCrashAndExceptionHandlers()
         logger.updateFOOMSentinel(lifecycleState: "active")
         MetricKitCollector.shared.startIfNeeded()
-
-        let settings = SettingsStore()
-        let containerResult = JournalContainerFactory.makePersistentContainer(logger: logger)
-        let journal = JournalGraderCoordinator(containerResult: containerResult, logger: logger)
-        let browser = QuotexBrowserStore(logger: logger, deferNetworkLoad: false)
-        let research = LiveMarketResearchService(logger: logger)
-
-        self.session = SignalSessionCoordinator(
-            settingsStore: settings,
-            browserStore: browser,
-            journalCoordinator: journal,
-            researchService: research
-        )
     }
 
     public var body: some Scene {
         WindowGroup {
-            if isRunningTests || session == nil {
+            if isRunningTests {
                 Color.clear
             } else if let session {
                 RootTabView(session: session)
@@ -301,7 +288,31 @@ public struct ConfluenceQXApp: App {
                     .onChange(of: scenePhase) { _, newPhase in
                         session.handleScenePhaseChanged(newPhase)
                     }
+            } else {
+                Color.black
+                    .ignoresSafeArea()
+                    .onAppear {
+                        bootstrapSessionIfNeeded()
+                    }
             }
         }
+    }
+
+    @MainActor
+    private func bootstrapSessionIfNeeded() {
+        guard session == nil else { return }
+        let logger = ForensicLogger.shared
+        let settings = SettingsStore()
+        let containerResult = JournalContainerFactory.makePersistentContainer(logger: logger)
+        let journal = JournalGraderCoordinator(containerResult: containerResult, logger: logger)
+        let browser = QuotexBrowserStore(logger: logger, deferNetworkLoad: false)
+        let research = LiveMarketResearchService(logger: logger)
+
+        session = SignalSessionCoordinator(
+            settingsStore: settings,
+            browserStore: browser,
+            journalCoordinator: journal,
+            researchService: research
+        )
     }
 }
