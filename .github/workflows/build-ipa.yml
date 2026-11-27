@@ -1,0 +1,167 @@
+name: Build Unsigned Confluence QX IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-ipa:
+    runs-on: macos-15
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Select Highest Stable Xcode 16+ & Verify Toolchain
+        run: |
+          set -eo pipefail
+          BEST_XCODE=$(find /Applications -maxdepth 1 -type d -name 'Xcode*.app' \
+            | grep -viE 'beta|rc' \
+            | sort -V \
+            | while read -r app; do
+                ver=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null || echo "0")
+                major=$(echo "$ver" | cut -d. -f1)
+                if [ "${major:-0}" -ge 16 ]; then
+                  echo "$ver|$app"
+                fi
+              done \
+            | sort -V \
+            | tail -n 1 \
+            | cut -d'|' -f2)
+
+          if [ -z "$BEST_XCODE" ]; then
+            echo "ERROR: No stable Xcode 16+ installation found under /Applications"
+            ls -la /Applications
+            exit 1
+          fi
+
+          echo "Selecting Xcode: $BEST_XCODE"
+          sudo xcode-select -s "$BEST_XCODE/Contents/Developer"
+          xcodebuild -version
+          SWIFT_VER=$(swift --version)
+          echo "$SWIFT_VER"
+          echo "$SWIFT_VER" | grep -qE "Swift version 6\."
+
+          xcrun simctl list runtimes available | grep -q "iOS" || {
+            echo "ERROR: No available iOS Simulator runtime found!"
+            xcrun simctl list runtimes
+            exit 1
+          }
+
+      - name: Install XcodeGen
+        run: |
+          set -eo pipefail
+          command -v xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ENV_HINTS=1 brew install xcodegen
+          xcodegen --version
+
+      - name: Run Pure Swift QXSignalEngine Tests
+        run: |
+          set -eo pipefail
+          swift test --package-path Packages/QXSignalEngine
+
+      - name: Generate Xcode Project
+        run: |
+          set -eo pipefail
+          xcodegen generate --spec project.yml
+
+      - name: Run iOS Simulator Tests (ConfluenceQXTests)
+        run: |
+          set -eo pipefail
+          SIM_UDID=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys, re
+          data = json.load(sys.stdin)
+          candidates = []
+          for runtime, devices in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              m = re.search(r"iOS[- ](\d+)[.-](\d+)", runtime)
+              ver = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+              for d in devices:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      candidates.append((ver, d["name"], d["udid"]))
+          if not candidates:
+              sys.exit("No available iPhone Simulator found")
+          candidates.sort(key=lambda x: (x[0], x[1]))
+          print(candidates[-1][2])
+          ')
+          echo "Selected Simulator UDID: $SIM_UDID"
+          rm -rf build/TestResults.xcresult
+          xcodebuild test \
+            -project ConfluenceQX.xcodeproj \
+            -scheme ConfluenceQX \
+            -destination "id=${SIM_UDID}" \
+            -parallel-testing-enabled NO \
+            -maximum-concurrent-test-simulator-destinations 1 \
+            -resultBundlePath build/TestResults.xcresult
+
+      - name: Build Unsigned Release iphoneos App
+        run: |
+          set -eo pipefail
+          xcodebuild \
+            -project ConfluenceQX.xcodeproj \
+            -scheme ConfluenceQX \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/release \
+            GIT_COMMIT_SHA="${GITHUB_SHA:-unknown}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package & Verify Unsigned ConfluenceQX.ipa
+        run: |
+          set -eo pipefail
+          rm -rf dist ConfluenceQX.ipa
+          mkdir -p dist/Payload
+          ditto build/release/Build/Products/Release-iphoneos/ConfluenceQX.app dist/Payload/ConfluenceQX.app
+          (cd dist && zip -r -y -q -X ../ConfluenceQX.ipa Payload -x "*.DS_Store")
+
+          APP_DIR="dist/Payload/ConfluenceQX.app"
+          PLIST="$APP_DIR/Info.plist"
+
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST")
+          echo "CFBundleIdentifier: $BUNDLE_ID"
+          test "$BUNDLE_ID" = "com.zayn9815.confluenceqx"
+
+          SHA_VAL=$(/usr/libexec/PlistBuddy -c "Print :GIT_COMMIT_SHA" "$PLIST")
+          echo "GIT_COMMIT_SHA: $SHA_VAL"
+          test -n "$SHA_VAL"
+          test "$SHA_VAL" != '$(GIT_COMMIT_SHA)'
+
+          ATS_WEB=$(/usr/libexec/PlistBuddy -c "Print :NSAppTransportSecurity:NSAllowsArbitraryLoadsInWebContent" "$PLIST")
+          echo "NSAllowsArbitraryLoadsInWebContent: $ATS_WEB"
+          test "$ATS_WEB" = "true"
+
+          test -f "$APP_DIR/Assets.car" || { echo "ERROR: Missing Assets.car!"; exit 1; }
+
+          BIN_INFO=$(file "$APP_DIR/ConfluenceQX")
+          echo "Binary info: $BIN_INFO"
+          echo "$BIN_INFO" | grep -q "Mach-O 64-bit executable arm64"
+
+          ls -lh ConfluenceQX.ipa
+
+      - name: Upload Unsigned ConfluenceQX.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ConfluenceQX-unsigned-ipa
+          path: ConfluenceQX.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Test Results on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ConfluenceQX-TestResults
+          path: build/TestResults.xcresult
+          if-no-files-found: ignore
+          retention-days: 7

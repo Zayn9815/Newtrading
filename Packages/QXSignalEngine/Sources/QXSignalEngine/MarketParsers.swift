@@ -184,8 +184,8 @@ public enum ForexFactoryParser: Sendable {
         df.locale = Locale(identifier: "en_US_POSIX")
         df.timeZone = TimeZone.gmt
         for pattern in [
-            "yyyy-MM-dd'T'HH:mm:ssXXXXX",
-            "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX",
+            "yyyy-MM-dd'T'HH:mm:ssZZZZZ",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSZZZZZ",
             "yyyy-MM-dd HH:mm:ss"
         ] {
             df.dateFormat = pattern
